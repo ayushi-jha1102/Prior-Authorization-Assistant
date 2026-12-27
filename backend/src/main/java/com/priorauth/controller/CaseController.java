@@ -70,6 +70,18 @@ public class CaseController {
         return caseService.submitCase(id, auth.getName());
     }
 
+    @PostMapping("/analyze-preview")
+    @PreAuthorize("hasRole('COORDINATOR')")
+    public AiAnalysisResponse analyzePreview(@Valid @RequestBody AiAnalyzePreviewRequest request) {
+        return caseService.analyzePreview(request);
+    }
+
+    @PostMapping("/{id}/analyze")
+    @PreAuthorize("hasRole('COORDINATOR')")
+    public AiAnalysisResponse analyzeCase(@PathVariable Long id, Authentication auth) {
+        return caseService.analyzeCase(id, auth.getName());
+    }
+
     @PostMapping("/{id}/decide")
     @PreAuthorize("hasRole('REVIEWER')")
     public CaseDetailDto decideCase(

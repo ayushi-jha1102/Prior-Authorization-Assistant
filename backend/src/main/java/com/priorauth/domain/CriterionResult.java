@@ -24,8 +24,14 @@ public class CriterionResult {
     @Column(nullable = false)
     private boolean met;
 
+    @Column(nullable = false, length = 20)
+    private String status = "not_met";
+
     @Column(name = "supporting_quote", columnDefinition = "TEXT")
     private String supportingQuote;
+
+    @Column(name = "policy_passage", columnDefinition = "TEXT")
+    private String policyPassage;
 
     @Column(name = "created_at", nullable = false)
     private OffsetDateTime createdAt = OffsetDateTime.now();
@@ -66,12 +72,28 @@ public class CriterionResult {
         this.met = met;
     }
 
+    public String getStatus() {
+        return status;
+    }
+
+    public void setStatus(String status) {
+        this.status = status;
+    }
+
     public String getSupportingQuote() {
         return supportingQuote;
     }
 
     public void setSupportingQuote(String supportingQuote) {
         this.supportingQuote = supportingQuote;
+    }
+
+    public String getPolicyPassage() {
+        return policyPassage;
+    }
+
+    public void setPolicyPassage(String policyPassage) {
+        this.policyPassage = policyPassage;
     }
 
     public OffsetDateTime getCreatedAt() {

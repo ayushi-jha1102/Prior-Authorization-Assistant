@@ -16,3 +16,11 @@ frontend/dist/
 *.iml
 .DS_Store
 Thumbs.db
+
+.venv/
+**/__pycache__/
+*.pyc
+backend/target/
+frontend/dist/
+frontend/node_modules/
+.env

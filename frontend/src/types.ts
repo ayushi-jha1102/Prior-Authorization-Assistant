@@ -23,11 +23,23 @@ export interface Patient {
   memberId: string;
 }
 
+export type CriterionStatus = 'met' | 'not_met' | 'unclear';
+
 export interface CriterionInput {
   criterionCode: string;
   criterionLabel: string;
   met: boolean;
+  status?: CriterionStatus;
   supportingQuote: string;
+  policyPassage?: string | null;
+}
+
+export interface AiAnalysisResponse {
+  policyId: string;
+  mode: 'mock' | 'llm';
+  mockNotice: string | null;
+  criteria: CriterionInput[];
+  draftRequest: string;
 }
 
 export interface CriterionResult extends CriterionInput {

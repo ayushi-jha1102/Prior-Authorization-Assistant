@@ -5,5 +5,7 @@ public record CriterionResultDto(
         String criterionCode,
         String criterionLabel,
         boolean met,
-        String supportingQuote
+        String status,
+        String supportingQuote,
+        String policyPassage
 ) {}

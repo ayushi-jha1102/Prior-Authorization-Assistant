@@ -35,6 +35,8 @@ class CaseServiceTest {
     private UserAccountRepository userRepository;
     @Mock
     private AuditLogRepository auditLogRepository;
+    @Mock
+    private AiServiceClient aiServiceClient;
 
     private CaseService caseService;
     private UserAccount coordinator;
@@ -48,7 +50,8 @@ class CaseServiceTest {
                 patientRepository,
                 userRepository,
                 auditLogRepository,
-                new PriorAuthRuleService()
+                new PriorAuthRuleService(),
+                aiServiceClient
         );
 
         coordinator = new UserAccount();

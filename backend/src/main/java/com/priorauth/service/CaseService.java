@@ -22,19 +22,22 @@ public class CaseService {
     private final UserAccountRepository userRepository;
     private final AuditLogRepository auditLogRepository;
     private final PriorAuthRuleService ruleService;
+    private final AiServiceClient aiServiceClient;
 
     public CaseService(
             PriorAuthCaseRepository caseRepository,
             PatientRepository patientRepository,
             UserAccountRepository userRepository,
             AuditLogRepository auditLogRepository,
-            PriorAuthRuleService ruleService
+            PriorAuthRuleService ruleService,
+            AiServiceClient aiServiceClient
     ) {
         this.caseRepository = caseRepository;
         this.patientRepository = patientRepository;
         this.userRepository = userRepository;
         this.auditLogRepository = auditLogRepository;
         this.ruleService = ruleService;
+        this.aiServiceClient = aiServiceClient;
     }
 
     @Transactional(readOnly = true)
@@ -179,6 +182,52 @@ public class CaseService {
         return getCase(saved.getId());
     }
 
+    @Transactional(readOnly = true)
+    public AiAnalysisResponse analyzePreview(AiAnalyzePreviewRequest request) {
+        Patient patient = patientRepository.findById(request.patientId())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Patient not found: " + request.patientId()));
+        return aiServiceClient.analyze(
+                patient.getFullName(),
+                patient.getMemberId(),
+                request.procedureCode(),
+                request.procedureName(),
+                request.insurerName(),
+                request.clinicalNotes()
+        );
+    }
+
+    @Transactional
+    public AiAnalysisResponse analyzeCase(Long id, String username) {
+        UserAccount actor = findUserOrThrow(username);
+        PriorAuthCase entity = findCaseOrThrow(id);
+
+        if (entity.getStatus() != CaseStatus.DRAFT && entity.getStatus() != CaseStatus.INFO_REQUESTED) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Only DRAFT or INFO_REQUESTED cases can be analyzed.");
+        }
+
+        AiAnalysisResponse analysis = aiServiceClient.analyze(
+                entity.getPatient().getFullName(),
+                entity.getPatient().getMemberId(),
+                entity.getProcedureCode(),
+                entity.getProcedureName(),
+                entity.getInsurerName(),
+                entity.getClinicalNotes()
+        );
+
+        entity.replaceCriteriaResults(toCriterionEntities(analysis.criteria()));
+        if (analysis.draftRequest() != null && !analysis.draftRequest().isBlank()) {
+            entity.setDraftRequest(analysis.draftRequest());
+        }
+        entity.setUpdatedAt(OffsetDateTime.now());
+        caseRepository.save(entity);
+
+        recordAudit(entity, actor, "AI_ANALYZED",
+                "Ran AI policy analysis (" + analysis.mode() + " mode) for " + analysis.policyId());
+
+        return analysis;
+    }
+
     private PriorAuthCase findCaseOrThrow(Long id) {
         return caseRepository.findById(id)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Case not found: " + id));
@@ -204,8 +253,13 @@ public class CaseService {
             CriterionResult result = new CriterionResult();
             result.setCriterionCode(input.criterionCode().trim());
             result.setCriterionLabel(input.criterionLabel().trim());
-            result.setMet(input.met());
+            String normalizedStatus = (input.status() == null || input.status().isBlank())
+                    ? (input.met() ? "met" : "not_met")
+                    : input.status().trim().toLowerCase();
+            result.setStatus(normalizedStatus);
+            result.setMet("met".equals(normalizedStatus));
             result.setSupportingQuote(input.supportingQuote() != null ? input.supportingQuote().trim() : "");
+            result.setPolicyPassage(input.policyPassage() != null ? input.policyPassage().trim() : null);
             return result;
         }).toList();
     }
@@ -239,7 +293,13 @@ public class CaseService {
         );
         List<CriterionResultDto> criteriaDtos = entity.getCriteriaResults().stream()
                 .map(c -> new CriterionResultDto(
-                        c.getId(), c.getCriterionCode(), c.getCriterionLabel(), c.isMet(), c.getSupportingQuote()))
+                        c.getId(),
+                        c.getCriterionCode(),
+                        c.getCriterionLabel(),
+                        c.isMet(),
+                        c.getStatus(),
+                        c.getSupportingQuote(),
+                        c.getPolicyPassage()))
                 .toList();
         List<AuditLogDto> auditDtos = logs.stream().map(this::toAuditDto).toList();
 

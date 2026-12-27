@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react';
 import { api, buildBasicAuth } from './api';
 import type {
+  AiAnalysisResponse,
   AuthUser,
   CaseDetail,
   CaseStatus,
   CaseSummary,
   CriterionInput,
+  CriterionStatus,
   Patient,
   RequirementCheckResponse
 } from './types';
@@ -47,6 +49,7 @@ export default function App() {
   const [draftRequest, setDraftRequest] = useState('');
   const [criteria, setCriteria] = useState<CriterionInput[]>([]);
   const [ruleCheck, setRuleCheck] = useState<RequirementCheckResponse | null>(null);
+  const [aiMeta, setAiMeta] = useState<Pick<AiAnalysisResponse, 'mode' | 'mockNotice' | 'policyId'> | null>(null);
 
   // Reviewer decision state
   const [decisionNotes, setDecisionNotes] = useState('');
@@ -120,6 +123,7 @@ export default function App() {
     setProcedureName('Knee MRI without contrast');
     setClinicalNotes('');
     setDraftRequest('');
+    setAiMeta(null);
     try {
       const check = await api.checkRequirement(
         authHeader,
@@ -160,9 +164,12 @@ export default function App() {
             criterionCode: c.criterionCode,
             criterionLabel: c.criterionLabel,
             met: c.met,
-            supportingQuote: c.supportingQuote || ''
+            status: (c.status as CriterionStatus) || (c.met ? 'met' : 'not_met'),
+            supportingQuote: c.supportingQuote || '',
+            policyPassage: c.policyPassage || null
           }))
         );
+        setAiMeta(null);
         const check = await api.checkRequirement(
           authHeader,
           detail.procedureCode,
@@ -197,6 +204,42 @@ export default function App() {
 
   function updateCriterion(index: number, patch: Partial<CriterionInput>) {
     setCriteria((prev) => prev.map((item, idx) => (idx === index ? { ...item, ...patch } : item)));
+  }
+
+  async function handleAiAnalyze() {
+    setError('');
+    setNotice('');
+    if (!clinicalNotes.trim()) {
+      setError('Enter clinical notes before running AI analysis.');
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const result = await api.analyzePreview(authHeader, {
+        patientId,
+        procedureCode,
+        procedureName,
+        insurerName,
+        clinicalNotes
+      });
+      setAiMeta({ mode: result.mode, mockNotice: result.mockNotice, policyId: result.policyId });
+      setCriteria(
+        result.criteria.map((c) => ({
+          ...c,
+          status: (c.status as CriterionStatus) || (c.met ? 'met' : 'not_met'),
+          met: (c.status || '').toLowerCase() === 'met'
+        }))
+      );
+      if (result.draftRequest) {
+        setDraftRequest(result.draftRequest);
+      }
+      setNotice(`AI analysis complete (${result.mode.toUpperCase()} mode). Review criteria and draft before saving.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'AI analysis failed');
+    } finally {
+      setLoading(false);
+    }
   }
 
   async function handleSaveDraft(submitAfterSave: boolean) {
@@ -507,6 +550,9 @@ export default function App() {
                 <button type="button" className="btn secondary" onClick={handleCheckRule}>
                   Check Prior Auth Rule
                 </button>
+                <button type="button" className="btn primary" disabled={loading} onClick={handleAiAnalyze}>
+                  Analyze Notes with AI (RAG)
+                </button>
                 {ruleCheck && (
                   <div className={`rule-banner ${ruleCheck.priorAuthRequired ? 'required' : 'not-required'}`}>
                     <strong>
@@ -518,6 +564,12 @@ export default function App() {
                   </div>
                 )}
               </div>
+
+              {aiMeta && aiMeta.mode === 'mock' && (
+                <div className="rule-banner required">
+                  <strong>MOCK MODE</strong> &mdash; {aiMeta.mockNotice || 'No LLM_API_KEY set.'}
+                </div>
+              )}
 
               <label>
                 Clinical Notes
@@ -531,25 +583,40 @@ export default function App() {
 
               <div className="stack">
                 <h3>Policy Criteria &amp; Supporting Quotes</h3>
-                {criteria.map((c, idx) => (
-                  <div key={c.criterionCode} className="criterion-box">
-                    <label className="checkbox-row">
+                {criteria.map((c, idx) => {
+                  const statusVal: CriterionStatus = c.status || (c.met ? 'met' : 'not_met');
+                  return (
+                    <div key={c.criterionCode} className="criterion-box">
+                      <div className="row space-between align-center gap-sm">
+                        <span>
+                          <strong>{c.criterionCode}</strong>: {c.criterionLabel}
+                        </span>
+                        <select
+                          aria-label={`Status for ${c.criterionCode}`}
+                          value={statusVal}
+                          onChange={(e) => {
+                            const nextStatus = e.target.value as CriterionStatus;
+                            updateCriterion(idx, { status: nextStatus, met: nextStatus === 'met' });
+                          }}
+                        >
+                          <option value="met">Met</option>
+                          <option value="not_met">Not Met</option>
+                          <option value="unclear">Unclear</option>
+                        </select>
+                      </div>
                       <input
-                        type="checkbox"
-                        checked={c.met}
-                        onChange={(e) => updateCriterion(idx, { met: e.target.checked })}
+                        value={c.supportingQuote}
+                        onChange={(e) => updateCriterion(idx, { supportingQuote: e.target.value })}
+                        placeholder="Supporting quote from clinical notes..."
                       />
-                      <span>
-                        <strong>{c.criterionCode}</strong>: {c.criterionLabel}
-                      </span>
-                    </label>
-                    <input
-                      value={c.supportingQuote}
-                      onChange={(e) => updateCriterion(idx, { supportingQuote: e.target.value })}
-                      placeholder="Paste supporting quote from clinical notes..."
-                    />
-                  </div>
-                ))}
+                      {c.policyPassage && (
+                        <div className="policy-passage">
+                          <strong>Policy Passage:</strong> {c.policyPassage}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
 
               <label>
@@ -626,19 +693,33 @@ export default function App() {
               <div>
                 <h3>Criteria &amp; Supporting Evidence</h3>
                 <div className="stack">
-                  {selectedCase.criteriaResults.map((c) => (
-                    <div key={c.id} className="criterion-box">
-                      <div className="row space-between align-center">
-                        <strong>{c.criterionLabel}</strong>
-                        <span className={`pill ${c.met ? 'status-approved' : 'status-rejected'}`}>
-                          {c.met ? 'Met' : 'Not Met'}
-                        </span>
+                  {selectedCase.criteriaResults.map((c) => {
+                    const statusVal = c.status || (c.met ? 'met' : 'not_met');
+                    const pillClass =
+                      statusVal === 'met'
+                        ? 'status-approved'
+                        : statusVal === 'unclear'
+                        ? 'status-unclear'
+                        : 'status-rejected';
+                    const label =
+                      statusVal === 'met' ? 'Met' : statusVal === 'unclear' ? 'Unclear' : 'Not Met';
+                    return (
+                      <div key={c.id} className="criterion-box">
+                        <div className="row space-between align-center">
+                          <strong>{c.criterionLabel}</strong>
+                          <span className={`pill ${pillClass}`}>{label}</span>
+                        </div>
+                        <p className="muted small">
+                          Quote: {c.supportingQuote ? `"${c.supportingQuote}"` : 'None provided'}
+                        </p>
+                        {c.policyPassage && (
+                          <div className="policy-passage">
+                            <strong>Policy Passage:</strong> {c.policyPassage}
+                          </div>
+                        )}
                       </div>
-                      <p className="muted small">
-                        Quote: {c.supportingQuote ? `"${c.supportingQuote}"` : 'None provided'}
-                      </p>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
 

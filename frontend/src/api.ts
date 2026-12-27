@@ -1,4 +1,5 @@
 import type {
+  AiAnalysisResponse,
   AuthUser,
   CaseDetail,
   CaseStatus,
@@ -109,6 +110,28 @@ export const api = {
     return request<CaseDetail>(`/api/cases/${id}/decide`, authHeader, {
       method: 'POST',
       body: JSON.stringify({ decision, decisionNotes })
+    });
+  },
+
+  analyzePreview(
+    authHeader: string,
+    payload: {
+      patientId: number;
+      procedureCode: string;
+      procedureName: string;
+      insurerName: string;
+      clinicalNotes: string;
+    }
+  ) {
+    return request<AiAnalysisResponse>('/api/cases/analyze-preview', authHeader, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+  },
+
+  analyzeCase(authHeader: string, id: number) {
+    return request<AiAnalysisResponse>(`/api/cases/${id}/analyze`, authHeader, {
+      method: 'POST'
     });
   }
 };
