@@ -130,7 +130,7 @@ export const api = {
   },
 
   analyzeCase(authHeader: string, id: number) {
-    return request<AiAnalysisResponse>(`/api/cases/${id}/analyze`, authHeader, {
+    return request<CaseDetail>(`/api/cases/${id}/analyze`, authHeader, {
       method: 'POST'
     });
   }

@@ -11,6 +11,7 @@ import com.priorauth.dto.*;
 import com.priorauth.repository.AuditLogRepository;
 import com.priorauth.repository.PatientRepository;
 import com.priorauth.repository.PriorAuthCaseRepository;
+import com.priorauth.repository.ProcessedKafkaEventRepository;
 import com.priorauth.repository.UserAccountRepository;
 import java.time.LocalDate;
 import java.util.List;
@@ -36,7 +37,11 @@ class CaseServiceTest {
     @Mock
     private AuditLogRepository auditLogRepository;
     @Mock
+    private ProcessedKafkaEventRepository processedEventRepository;
+    @Mock
     private AiServiceClient aiServiceClient;
+    @Mock
+    private CaseAnalysisKafkaProducer kafkaProducer;
 
     private CaseService caseService;
     private UserAccount coordinator;
@@ -50,8 +55,10 @@ class CaseServiceTest {
                 patientRepository,
                 userRepository,
                 auditLogRepository,
+                processedEventRepository,
                 new PriorAuthRuleService(),
-                aiServiceClient
+                aiServiceClient,
+                kafkaProducer
         );
 
         coordinator = new UserAccount();
@@ -151,5 +158,19 @@ class CaseServiceTest {
         assertThatThrownBy(() -> caseService.decideCase(102L, req, "reviewer"))
                 .isInstanceOf(ResponseStatusException.class)
                 .hasMessageContaining("Only SUBMITTED cases can be decided");
+    }
+
+    @Test
+    void applyAsyncAnalysisResultIgnoresDuplicateRequestId() {
+        when(processedEventRepository.existsById("req-dup-1")).thenReturn(true);
+
+        CaseAnalysisCompletedEvent event = new CaseAnalysisCompletedEvent(
+                "req-dup-1", 101L, "COMPLETED", "APX-RAD-2026-01", "mock", null, List.of(), "Draft", null
+        );
+
+        caseService.applyAsyncAnalysisResult(event);
+
+        verify(caseRepository, org.mockito.Mockito.never()).save(any());
+        verify(auditLogRepository, org.mockito.Mockito.never()).save(any());
     }
 }

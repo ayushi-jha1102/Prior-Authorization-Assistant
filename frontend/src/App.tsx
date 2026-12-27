@@ -60,6 +60,50 @@ export default function App() {
     void loadPatients();
   }, [authHeader, currentUser, statusFilter]);
 
+  useEffect(() => {
+    if (!authHeader || view !== 'form' || !selectedCase || selectedCase.analysisStatus !== 'PENDING') {
+      return;
+    }
+
+    const timer = window.setInterval(async () => {
+      try {
+        const updated = await api.getCase(authHeader, selectedCase.id);
+        setSelectedCase(updated);
+        if (updated.analysisStatus === 'COMPLETED') {
+          setCriteria(
+            updated.criteriaResults.map((c) => ({
+              criterionCode: c.criterionCode,
+              criterionLabel: c.criterionLabel,
+              met: c.met,
+              status: (c.status as CriterionStatus) || (c.met ? 'met' : 'not_met'),
+              supportingQuote: c.supportingQuote || '',
+              policyPassage: c.policyPassage || null
+            }))
+          );
+          if (updated.draftRequest) {
+            setDraftRequest(updated.draftRequest);
+          }
+          setAiMeta({
+            policyId: 'APX-RAD-2026-01',
+            mode: updated.analysisMode === 'llm' ? 'llm' : 'mock',
+            mockNotice:
+              updated.analysisMode === 'mock'
+                ? 'MOCK MODE: No LLM_API_KEY set; using deterministic rule-based extraction.'
+                : null
+          });
+          setNotice(`Async Kafka analysis completed (${(updated.analysisMode || 'mock').toUpperCase()} mode).`);
+          void loadCases();
+        } else if (updated.analysisStatus === 'FAILED') {
+          setError(updated.analysisError || 'Async AI analysis failed.');
+        }
+      } catch {
+        // retry on next poll tick
+      }
+    }, 2000);
+
+    return () => window.clearInterval(timer);
+  }, [authHeader, view, selectedCase]);
+
   async function handleLogin(e: React.FormEvent) {
     e.preventDefault();
     setLoginError('');
@@ -216,27 +260,36 @@ export default function App() {
 
     setLoading(true);
     try {
-      const result = await api.analyzePreview(authHeader, {
-        patientId,
-        procedureCode,
-        procedureName,
-        insurerName,
-        clinicalNotes
-      });
-      setAiMeta({ mode: result.mode, mockNotice: result.mockNotice, policyId: result.policyId });
-      setCriteria(
-        result.criteria.map((c) => ({
-          ...c,
-          status: (c.status as CriterionStatus) || (c.met ? 'met' : 'not_met'),
-          met: (c.status || '').toLowerCase() === 'met'
-        }))
-      );
-      if (result.draftRequest) {
-        setDraftRequest(result.draftRequest);
+      let targetId = editingCaseId;
+      if (targetId === null) {
+        const created = await api.createCase(authHeader, {
+          patientId,
+          procedureCode,
+          procedureName,
+          insurerName,
+          clinicalNotes,
+          draftRequest,
+          criteriaResults: criteria
+        });
+        targetId = created.id;
+        setEditingCaseId(created.id);
+      } else {
+        await api.updateCase(authHeader, targetId, {
+          procedureCode,
+          procedureName,
+          insurerName,
+          clinicalNotes,
+          draftRequest,
+          criteriaResults: criteria
+        });
       }
-      setNotice(`AI analysis complete (${result.mode.toUpperCase()} mode). Review criteria and draft before saving.`);
+
+      const queued = await api.analyzeCase(authHeader, targetId);
+      setSelectedCase(queued);
+      setNotice('Queued async AI analysis via Kafka (PENDING)... polling for result.');
+      await loadCases();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'AI analysis failed');
+      setError(err instanceof Error ? err.message : 'Failed to queue AI analysis');
     } finally {
       setLoading(false);
     }
@@ -550,8 +603,15 @@ export default function App() {
                 <button type="button" className="btn secondary" onClick={handleCheckRule}>
                   Check Prior Auth Rule
                 </button>
-                <button type="button" className="btn primary" disabled={loading} onClick={handleAiAnalyze}>
-                  Analyze Notes with AI (RAG)
+                <button
+                  type="button"
+                  className="btn primary"
+                  disabled={loading || selectedCase?.analysisStatus === 'PENDING'}
+                  onClick={handleAiAnalyze}
+                >
+                  {selectedCase?.analysisStatus === 'PENDING'
+                    ? 'Analyzing via Kafka...'
+                    : 'Analyze Notes with AI (Kafka)'}
                 </button>
                 {ruleCheck && (
                   <div className={`rule-banner ${ruleCheck.priorAuthRequired ? 'required' : 'not-required'}`}>
@@ -564,6 +624,24 @@ export default function App() {
                   </div>
                 )}
               </div>
+
+              {selectedCase && selectedCase.analysisStatus !== 'NONE' && (
+                <div
+                  className={`rule-banner ${
+                    selectedCase.analysisStatus === 'FAILED'
+                      ? 'required'
+                      : selectedCase.analysisStatus === 'PENDING'
+                      ? 'required'
+                      : 'not-required'
+                  }`}
+                >
+                  <strong>Async Analysis Status: {selectedCase.analysisStatus}</strong>
+                  {selectedCase.analysisStatus === 'PENDING' && ' — Waiting for Kafka worker result...'}
+                  {selectedCase.analysisStatus === 'COMPLETED' &&
+                    ` — Completed (${(selectedCase.analysisMode || 'mock').toUpperCase()} mode)`}
+                  {selectedCase.analysisStatus === 'FAILED' && ` — ${selectedCase.analysisError || 'Error'}`}
+                </div>
+              )}
 
               {aiMeta && aiMeta.mode === 'mock' && (
                 <div className="rule-banner required">

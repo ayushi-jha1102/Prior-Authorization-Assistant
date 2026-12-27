@@ -65,6 +65,19 @@ public class PriorAuthCase {
     @Column(name = "decided_at")
     private OffsetDateTime decidedAt;
 
+    @Column(name = "analysis_request_id", length = 64)
+    private String analysisRequestId;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "analysis_status", nullable = false, length = 30)
+    private AnalysisStatus analysisStatus = AnalysisStatus.NONE;
+
+    @Column(name = "analysis_mode", length = 20)
+    private String analysisMode;
+
+    @Column(name = "analysis_error", columnDefinition = "TEXT")
+    private String analysisError;
+
     @OneToMany(mappedBy = "priorAuthCase", cascade = CascadeType.ALL, orphanRemoval = true)
     @OrderBy("id ASC")
     private List<CriterionResult> criteriaResults = new ArrayList<>();
@@ -203,6 +216,38 @@ public class PriorAuthCase {
 
     public void setDecidedAt(OffsetDateTime decidedAt) {
         this.decidedAt = decidedAt;
+    }
+
+    public String getAnalysisRequestId() {
+        return analysisRequestId;
+    }
+
+    public void setAnalysisRequestId(String analysisRequestId) {
+        this.analysisRequestId = analysisRequestId;
+    }
+
+    public AnalysisStatus getAnalysisStatus() {
+        return analysisStatus;
+    }
+
+    public void setAnalysisStatus(AnalysisStatus analysisStatus) {
+        this.analysisStatus = analysisStatus;
+    }
+
+    public String getAnalysisMode() {
+        return analysisMode;
+    }
+
+    public void setAnalysisMode(String analysisMode) {
+        this.analysisMode = analysisMode;
+    }
+
+    public String getAnalysisError() {
+        return analysisError;
+    }
+
+    public void setAnalysisError(String analysisError) {
+        this.analysisError = analysisError;
     }
 
     public List<CriterionResult> getCriteriaResults() {

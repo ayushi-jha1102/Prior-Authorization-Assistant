@@ -5,6 +5,7 @@ import com.priorauth.dto.*;
 import com.priorauth.repository.AuditLogRepository;
 import com.priorauth.repository.PatientRepository;
 import com.priorauth.repository.PriorAuthCaseRepository;
+import com.priorauth.repository.ProcessedKafkaEventRepository;
 import com.priorauth.repository.UserAccountRepository;
 import java.time.OffsetDateTime;
 import java.util.List;
@@ -21,23 +22,29 @@ public class CaseService {
     private final PatientRepository patientRepository;
     private final UserAccountRepository userRepository;
     private final AuditLogRepository auditLogRepository;
+    private final ProcessedKafkaEventRepository processedEventRepository;
     private final PriorAuthRuleService ruleService;
     private final AiServiceClient aiServiceClient;
+    private final CaseAnalysisKafkaProducer kafkaProducer;
 
     public CaseService(
             PriorAuthCaseRepository caseRepository,
             PatientRepository patientRepository,
             UserAccountRepository userRepository,
             AuditLogRepository auditLogRepository,
+            ProcessedKafkaEventRepository processedEventRepository,
             PriorAuthRuleService ruleService,
-            AiServiceClient aiServiceClient
+            AiServiceClient aiServiceClient,
+            CaseAnalysisKafkaProducer kafkaProducer
     ) {
         this.caseRepository = caseRepository;
         this.patientRepository = patientRepository;
         this.userRepository = userRepository;
         this.auditLogRepository = auditLogRepository;
+        this.processedEventRepository = processedEventRepository;
         this.ruleService = ruleService;
         this.aiServiceClient = aiServiceClient;
+        this.kafkaProducer = kafkaProducer;
     }
 
     @Transactional(readOnly = true)
@@ -197,7 +204,7 @@ public class CaseService {
     }
 
     @Transactional
-    public AiAnalysisResponse analyzeCase(Long id, String username) {
+    public CaseDetailDto requestAsyncAnalysis(Long id, String username) {
         UserAccount actor = findUserOrThrow(username);
         PriorAuthCase entity = findCaseOrThrow(id);
 
@@ -206,26 +213,80 @@ public class CaseService {
                     "Only DRAFT or INFO_REQUESTED cases can be analyzed.");
         }
 
-        AiAnalysisResponse analysis = aiServiceClient.analyze(
+        String requestId = UUID.randomUUID().toString();
+        entity.setAnalysisRequestId(requestId);
+        entity.setAnalysisStatus(AnalysisStatus.PENDING);
+        entity.setAnalysisError(null);
+        entity.setUpdatedAt(OffsetDateTime.now());
+        caseRepository.save(entity);
+
+        kafkaProducer.publishAnalysisRequested(new CaseAnalysisRequestedEvent(
+                requestId,
+                entity.getId(),
                 entity.getPatient().getFullName(),
                 entity.getPatient().getMemberId(),
                 entity.getProcedureCode(),
                 entity.getProcedureName(),
                 entity.getInsurerName(),
-                entity.getClinicalNotes()
-        );
+                entity.getClinicalNotes(),
+                actor.getUsername()
+        ));
 
-        entity.replaceCriteriaResults(toCriterionEntities(analysis.criteria()));
-        if (analysis.draftRequest() != null && !analysis.draftRequest().isBlank()) {
-            entity.setDraftRequest(analysis.draftRequest());
+        recordAudit(entity, actor, "AI_ANALYSIS_REQUESTED",
+                "Queued async AI analysis via Kafka (requestId=" + requestId + ")");
+
+        return getCase(entity.getId());
+    }
+
+    @Transactional
+    public void applyAsyncAnalysisResult(CaseAnalysisCompletedEvent event) {
+        if (event.requestId() == null || event.caseId() == null) {
+            return;
         }
+        if (processedEventRepository.existsById(event.requestId())) {
+            return;
+        }
+        processedEventRepository.save(new ProcessedKafkaEvent(event.requestId(), "case.analysis.completed"));
+
+        PriorAuthCase entity = caseRepository.findById(event.caseId()).orElse(null);
+        if (entity == null) {
+            return;
+        }
+
+        if ("FAILED".equalsIgnoreCase(event.status())) {
+            entity.setAnalysisStatus(AnalysisStatus.FAILED);
+            entity.setAnalysisError(event.errorMessage() != null ? event.errorMessage() : "AI analysis failed.");
+            entity.setUpdatedAt(OffsetDateTime.now());
+            caseRepository.save(entity);
+            recordSystemAudit(entity, "AI_ANALYSIS_FAILED", entity.getAnalysisError());
+            return;
+        }
+
+        List<CriterionInputDto> criteriaInputs = event.criteria() == null
+                ? List.of()
+                : event.criteria().stream()
+                .map(c -> new CriterionInputDto(
+                        c.criterionCode(),
+                        c.criterionLabel(),
+                        "met".equalsIgnoreCase(c.status()),
+                        c.supportingQuote(),
+                        c.status(),
+                        c.policyPassage()
+                ))
+                .toList();
+
+        entity.replaceCriteriaResults(toCriterionEntities(criteriaInputs));
+        if (event.draftRequest() != null && !event.draftRequest().isBlank()) {
+            entity.setDraftRequest(event.draftRequest().trim());
+        }
+        entity.setAnalysisStatus(AnalysisStatus.COMPLETED);
+        entity.setAnalysisMode(event.mode());
+        entity.setAnalysisError(null);
         entity.setUpdatedAt(OffsetDateTime.now());
         caseRepository.save(entity);
 
-        recordAudit(entity, actor, "AI_ANALYZED",
-                "Ran AI policy analysis (" + analysis.mode() + " mode) for " + analysis.policyId());
-
-        return analysis;
+        recordSystemAudit(entity, "AI_ANALYZED",
+                "Completed async AI policy analysis (" + event.mode() + " mode) for " + event.policyId());
     }
 
     private PriorAuthCase findCaseOrThrow(Long id) {
@@ -243,6 +304,16 @@ public class CaseService {
         entry.setPriorAuthCase(priorAuthCase);
         entry.setActorUsername(actor.getUsername());
         entry.setActorRole(actor.getRole().name());
+        entry.setAction(action);
+        entry.setDetails(details);
+        auditLogRepository.save(entry);
+    }
+
+    private void recordSystemAudit(PriorAuthCase priorAuthCase, String action, String details) {
+        AuditLogEntry entry = new AuditLogEntry();
+        entry.setPriorAuthCase(priorAuthCase);
+        entry.setActorUsername("ai-service");
+        entry.setActorRole("SYSTEM");
         entry.setAction(action);
         entry.setDetails(details);
         auditLogRepository.save(entry);
@@ -321,6 +392,10 @@ public class CaseService {
                 entity.getUpdatedAt(),
                 entity.getSubmittedAt(),
                 entity.getDecidedAt(),
+                entity.getAnalysisRequestId(),
+                entity.getAnalysisStatus(),
+                entity.getAnalysisMode(),
+                entity.getAnalysisError(),
                 criteriaDtos,
                 auditDtos
         );

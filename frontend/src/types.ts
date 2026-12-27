@@ -7,6 +7,8 @@ export type CaseStatus =
   | 'REJECTED'
   | 'INFO_REQUESTED';
 
+export type AnalysisStatus = 'NONE' | 'PENDING' | 'COMPLETED' | 'FAILED';
+
 export interface AuthUser {
   id: number;
   username: string;
@@ -99,6 +101,10 @@ export interface CaseDetail {
   updatedAt: string;
   submittedAt: string | null;
   decidedAt: string | null;
+  analysisRequestId: string | null;
+  analysisStatus: AnalysisStatus;
+  analysisMode: string | null;
+  analysisError: string | null;
   criteriaResults: CriterionResult[];
   auditLogs: AuditLog[];
 }

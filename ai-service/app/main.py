@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+import os
 from fastapi import FastAPI
 from pydantic import BaseModel, Field
 
 from app.analyzer import analyze_case
 from app.db import ensure_policy_chunks_seeded
+from app.kafka_worker import start_kafka_worker
 
 
 @asynccontextmanager
@@ -17,7 +19,16 @@ async def lifespan(_app: FastAPI):
     except Exception:
         # Allow service startup even if PostgreSQL is not yet ready; retrieval has fallback.
         pass
-    yield
+
+    stop_event = None
+    if os.getenv("KAFKA_ENABLED", "false").lower() == "true":
+        stop_event, _ = start_kafka_worker()
+
+    try:
+        yield
+    finally:
+        if stop_event is not None:
+            stop_event.set()
 
 
 app = FastAPI(

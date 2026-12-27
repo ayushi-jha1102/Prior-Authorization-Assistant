@@ -77,9 +77,10 @@ public class CaseController {
     }
 
     @PostMapping("/{id}/analyze")
+    @ResponseStatus(HttpStatus.ACCEPTED)
     @PreAuthorize("hasRole('COORDINATOR')")
-    public AiAnalysisResponse analyzeCase(@PathVariable Long id, Authentication auth) {
-        return caseService.analyzeCase(id, auth.getName());
+    public CaseDetailDto analyzeCase(@PathVariable Long id, Authentication auth) {
+        return caseService.requestAsyncAnalysis(id, auth.getName());
     }
 
     @PostMapping("/{id}/decide")

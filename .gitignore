@@ -1,10 +1,17 @@
 # Environment & secrets
 .env
 .env.local
+k8s/secret.yaml
 
 # Maven / Java
 backend/target/
 *.log
+
+# Python
+ai-service/.venv/
+ai-service/__pycache__/
+ai-service/**/__pycache__/
+.pytest_cache/
 
 # Node / Vite
 frontend/node_modules/
@@ -16,11 +23,3 @@ frontend/dist/
 *.iml
 .DS_Store
 Thumbs.db
-
-.venv/
-**/__pycache__/
-*.pyc
-backend/target/
-frontend/dist/
-frontend/node_modules/
-.env
