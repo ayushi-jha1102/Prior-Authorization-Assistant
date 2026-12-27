@@ -27,12 +27,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: Install dependencies and run pytest
+      - name: Install dependencies and run PYTHONPATH=. python -m pytest
         working-directory: ai-service
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
-          AI_USE_HASH_EMBEDDINGS=true pytest
+          AI_USE_HASH_EMBEDDINGS=true PYTHONPATH=. python -m pytest
 
   frontend-build:
     runs-on: ubuntu-latest
